@@ -59,6 +59,7 @@ cleanup() {
   echo "Shutting down..."
   kill_pidfile /tmp/ffmpeg-manager.pid
   kill_pidfile /tmp/ffmpeg.pid
+  kill_pidfile /tmp/hls-publisher.pid
   kill_pidfile /tmp/automation-watch.pid
   kill_pidfile /tmp/chromium.pid
   kill_pidfile /tmp/dbus.pid
@@ -87,7 +88,19 @@ bash /app/scripts/start-pulseaudio.sh
 # Step 4: Start nginx for HLS serving
 prepare_hls_dir
 echo "HLS backing path: $(readlink -f /tmp/hls 2>/dev/null || echo /tmp/hls)"
-rm -f /tmp/hls/viewer-activity.log /tmp/ffmpeg-started-at /tmp/browser-started-at /tmp/chromium.pid /tmp/automation-watch.pid
+rm -f /tmp/hls/viewer-activity.log /tmp/ffmpeg-started-at /tmp/browser-started-at /tmp/chromium.pid /tmp/automation-watch.pid /tmp/retrocast-ready /tmp/hls/live-stale
+# Generate fallback media once, then seed a playable public window before accepting viewers.
+node /app/scripts/retro-loading.js /tmp/hls
+mkdir -p /tmp/hls/live
+node /app/scripts/hls-publisher.js &
+PUBLISHER_PID=$!
+echo "$PUBLISHER_PID" > /tmp/hls-publisher.pid
+for _ in $(seq 1 100); do
+  kill -0 "$PUBLISHER_PID" 2>/dev/null || exit 1
+  [ -s /tmp/hls/stream.m3u8 ] && break
+  sleep 0.1
+done
+[ -s /tmp/hls/stream.m3u8 ] || exit 1
 EPG_PATH="$(readlink -f /tmp/hls 2>/dev/null || echo /tmp/hls)/epg.xml"
 if ! bash /app/scripts/generate-epg.sh "$EPG_PATH"; then
   echo "Failed to generate EPG file at ${EPG_PATH}" >&2
@@ -104,24 +117,10 @@ if [ "${ENABLE_VNC}" = "true" ]; then
   echo $! > /tmp/x11vnc.pid
 fi
 
-# Step 6: Start the on-demand stream manager, or the always-on browser and encoder.
-if [ "${FFMPEG_ON_DEMAND:-false}" = "true" ]; then
-  bash /app/scripts/manage-ffmpeg.sh &
-  MANAGER_PID=$!
-  echo $MANAGER_PID > /tmp/ffmpeg-manager.pid
-else
-  bash /app/scripts/start-chromium.sh
-  echo "Running browser automation..."
-  sleep 5
-  (cd /app/automation && node setup-weather.js)
-  echo "Automation complete"
-  echo "Starting automation watcher..."
-  (cd /app/automation && node setup-weather.js --watch) &
-  echo $! > /tmp/automation-watch.pid
-  bash /app/scripts/start-ffmpeg.sh &
-  FFMPEG_PID=$!
-  echo $FFMPEG_PID > /tmp/ffmpeg.pid
-fi
+# Step 6: Both modes use the same recovering browser/capture supervisor.
+bash /app/scripts/manage-ffmpeg.sh &
+MANAGER_PID=$!
+echo "$MANAGER_PID" > /tmp/ffmpeg-manager.pid
 
 echo "==========================="
 echo "WeatherVane is live!"
@@ -129,8 +128,6 @@ echo "Stream: http://localhost:${HLS_PORT:-8080}/hls/stream.m3u8"
 echo "EPG: http://localhost:${HLS_PORT:-8080}/epg.xml"
 echo "==========================="
 
-if [ "${FFMPEG_ON_DEMAND:-false}" = "true" ]; then
-  wait $MANAGER_PID
-else
-  wait $FFMPEG_PID
-fi
+# A dead publisher or supervisor must stop the container rather than leave nginx serving stale media.
+wait -n "$MANAGER_PID" "$PUBLISHER_PID"
+exit 1

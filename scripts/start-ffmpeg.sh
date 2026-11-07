@@ -20,7 +20,8 @@ HLS_TIME=${HLS_SEGMENT_DURATION:-4}
 HLS_SIZE=${HLS_LIST_SIZE:-5}
 FRAMING_DEBUG=${FRAMING_DEBUG:-false}
 FRAMING_DEBUG_DIR=${FRAMING_DEBUG_DIR:-/tmp/hls/debug}
-HLS_FILES_DIR=$(readlink -f /tmp/hls 2>/dev/null || echo /tmp/hls)
+HLS_FILES_DIR="$(readlink -f /tmp/hls 2>/dev/null || echo /tmp/hls)/live"
+RUN_ID="$(date +%s%N)"
 
 export DISPLAY=:99
 
@@ -94,6 +95,7 @@ if is_gpu_enabled; then
     -quality ${VAAPI_QUALITY} \
     -g ${GOP} \
     -keyint_min ${GOP} \
+    -force_key_frames "expr:gte(t,n_forced*${HLS_TIME})" \
     -c:a aac \
     -b:a ${ABITRATE} \
     -ar 44100 \
@@ -101,8 +103,9 @@ if is_gpu_enabled; then
     -f hls \
     -hls_time ${HLS_TIME} \
     -hls_list_size ${HLS_SIZE} \
-    -hls_flags delete_segments+append_list \
-    -hls_segment_filename "${HLS_FILES_DIR}/segment_%03d.ts" \
+    -hls_flags delete_segments+temp_file+omit_endlist \
+    -hls_delete_threshold 3 \
+    -hls_segment_filename "${HLS_FILES_DIR}/segment_${RUN_ID}_%06d.ts" \
     -hls_allow_cache 0 \
     "${HLS_FILES_DIR}/stream.m3u8"
 fi
@@ -130,6 +133,7 @@ exec ffmpeg \
   -g ${GOP} \
   -keyint_min ${GOP} \
   -sc_threshold 0 \
+  -force_key_frames "expr:gte(t,n_forced*${HLS_TIME})" \
   -c:a aac \
   -b:a ${ABITRATE} \
   -ar 44100 \
@@ -137,7 +141,8 @@ exec ffmpeg \
   -f hls \
   -hls_time ${HLS_TIME} \
   -hls_list_size ${HLS_SIZE} \
-  -hls_flags delete_segments+append_list \
-  -hls_segment_filename "${HLS_FILES_DIR}/segment_%03d.ts" \
+  -hls_flags delete_segments+temp_file+omit_endlist \
+  -hls_delete_threshold 3 \
+  -hls_segment_filename "${HLS_FILES_DIR}/segment_${RUN_ID}_%06d.ts" \
   -hls_allow_cache 0 \
   "${HLS_FILES_DIR}/stream.m3u8"

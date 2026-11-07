@@ -44,7 +44,8 @@ clear_ffmpeg_state() {
 }
 
 clear_hls_stream_artifacts() {
-  find "${HLS_FILES_DIR}" -maxdepth 1 -type f \( -name 'stream.m3u8' -o -name 'stream.m3u8.tmp' -o -name 'segment_*.ts' \) -delete 2>/dev/null || true
+  rm -f /tmp/retrocast-ready
+  find "${HLS_FILES_DIR}/live" -maxdepth 1 -type f \( -name 'stream.m3u8' -o -name '*.tmp' -o -name 'segment_*.ts' \) -delete 2>/dev/null || true
 }
 
 has_recent_hls_activity() {

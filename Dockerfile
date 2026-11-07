@@ -36,6 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxshmfence1 \
     libglu1-mesa \
     procps \
+    util-linux \
     tini \
     x11vnc \
     nodejs \

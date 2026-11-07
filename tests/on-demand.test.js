@@ -40,13 +40,17 @@ test('on-demand mode leaves Chromium idle, starts a stream, and stops it after i
     await waitFor(() => inContainer('curl -fsS http://localhost:8080/health >/dev/null 2>&1 && test -f /tmp/ffmpeg-manager.pid') === '', 30000, 'nginx and manager');
     assert.equal(inContainer('test ! -f /tmp/chromium.pid && test ! -f /tmp/ffmpeg.pid && echo idle'), 'idle');
 
-    inContainer('curl -s -o /dev/null http://localhost:8080/hls/stream.m3u8');
+    const initial = inContainer('curl -fsS http://localhost:8080/hls/stream.m3u8');
+    assert.match(initial, /#EXTM3U/);
+    const segment = initial.split('\n').find(line => line.endsWith('.ts'));
+    assert.ok(segment);
+    inContainer(`curl -fsS http://localhost:8080/hls/${segment} >/dev/null`);
     await waitFor(() => inContainer('test -f /tmp/browser-started-at && echo starting') === 'starting', 10000, 'browser startup');
     assert.equal(inContainer('bash /app/scripts/healthcheck.sh && echo healthy'), 'healthy');
 
     await waitFor(() => {
       inContainer('curl -s -o /dev/null http://localhost:8080/hls/stream.m3u8');
-      return inContainer('test -s /tmp/hls/stream.m3u8 && test -f /tmp/chromium.pid && test -f /tmp/ffmpeg.pid && echo live') === 'live';
+      return inContainer('test -s /tmp/hls/live/stream.m3u8 && test -f /tmp/chromium.pid && test -f /tmp/ffmpeg.pid && echo live') === 'live';
     }, 100000, 'live HLS stream');
 
     const stylesBefore = styleCount();
@@ -58,7 +62,7 @@ test('on-demand mode leaves Chromium idle, starts a stream, and stops it after i
 
     await waitFor(() => {
       inContainer('curl -s -o /dev/null http://localhost:8080/hls/stream.m3u8');
-      return inContainer('test -s /tmp/hls/stream.m3u8 && test -f /tmp/chromium.pid && test -f /tmp/ffmpeg.pid && echo live') === 'live';
+      return inContainer('test -s /tmp/hls/live/stream.m3u8 && test -f /tmp/chromium.pid && test -f /tmp/ffmpeg.pid && echo live') === 'live';
     }, 100000, 'stream after a second viewer arrives');
   } finally {
     try { docker('rm', '-f', name); } catch (_) { /* Already stopped. */ }
@@ -88,7 +92,7 @@ test('on-demand mode recovers when the captured Chromium page closes', { timeout
     await waitFor(() => {
       docker('exec', recoveryName, 'sh', '-lc', 'curl -s -o /dev/null http://localhost:8080/hls/stream.m3u8');
       return docker('exec', recoveryName, 'sh', '-lc',
-        'test -s /tmp/hls/stream.m3u8 && test -f /tmp/automation-watch.pid && echo live') === 'live';
+        'test -s /tmp/hls/live/stream.m3u8 && test -f /tmp/automation-watch.pid && echo live') === 'live';
     }, 100000, 'initial stream and watcher');
 
     const originalBrowserPid = docker('exec', recoveryName, 'cat', '/tmp/chromium.pid');
@@ -100,7 +104,7 @@ test('on-demand mode recovers when the captured Chromium page closes', { timeout
     await waitFor(() => {
       docker('exec', recoveryName, 'sh', '-lc', 'curl -s -o /dev/null http://localhost:8080/hls/stream.m3u8');
       const state = docker('exec', recoveryName, 'sh', '-lc',
-        'cat /tmp/chromium.pid 2>/dev/null; test -s /tmp/hls/stream.m3u8 && echo live');
+        'cat /tmp/chromium.pid 2>/dev/null; test -s /tmp/hls/live/stream.m3u8 && echo live');
       return state.includes('live') && state.split('\n')[0] !== originalBrowserPid;
     }, 70000, 'replacement browser and stream');
   } finally {

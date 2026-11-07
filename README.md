@@ -127,16 +127,35 @@ WeatherVane can run Chromium and FFmpeg **only while the HLS stream has recent v
 When `FFMPEG_ON_DEMAND=true`:
 
 1. nginx records `/hls/` requests into a local activity log.
-2. A small manager loop starts Chromium, sets up RetroCast, then starts FFmpeg when recent HLS requests appear.
+2. A lightweight publisher immediately serves a silent retro weather loading video while the manager starts Chromium, sets up RetroCast, and starts FFmpeg.
 3. FFmpeg and Chromium stop after `FFMPEG_IDLE_TIMEOUT` seconds with no recent HLS activity.
 
 This reduces idle CPU usage, but it changes behavior:
 
-- The first viewer after an idle period may see a longer cold-start delay while Chromium loads RetroCast and FFmpeg creates a fresh playlist and segments. Players need to retry the playlist request if it initially returns 404.
+- The first viewer after an idle period sees a 1990s-style blue sky/cloud loading screen with a beveled forecast panel and animated progress blocks. It automatically transitions to RetroCast on the same channel URL, without an initial missing playlist or another Play action.
+- If the browser, automation watcher, or capture fails, the publisher shows a reconnecting screen while the manager recovers. A stalled capture is restarted after `max(20 seconds, three segment durations)`. Failed browser setup retries with 5–60 second exponential backoff while viewers remain active.
+- Missing capture segments are bridged after approximately 1.5 segment durations plus 0.5 seconds, before the longer restart timeout, so a frozen encoder does not exhaust the player's buffer.
+- The public playlist keeps advancing even while Chromium and capture sleep. Loading clips are generated once per container startup with a silent AAC track; no ongoing fallback encoder or asset downloads are needed. The publisher retains recent public segments for buffered clients and bounds cleanup; internal publishing does not count as viewer traffic.
 - `/health` stays green while the container is intentionally idle, as long as the stream manager is healthy.
 - “Active connection” means **recent HLS requests**, not a single long-lived client socket.
 - The manager keys off real timestamped request entries, not just the existence of the activity log file.
-- Set `FFMPEG_ON_DEMAND=false` to keep Chromium and FFmpeg running continuously for immediate playback.
+- Set `FFMPEG_ON_DEMAND=false` to keep Chromium and FFmpeg running continuously. This mode uses the same loading/recovery publisher and supervisor.
+
+The loading stream is available once nginx starts. It covers browser/capture downtime while the container is running; a stopped container cannot serve fallback media. Startup generates two short H.264/AAC clips matching the output settings before accepting requests. Use even positive output dimensions, `HLS_SEGMENT_DURATION >= 1`, and an integer `HLS_LIST_SIZE >= 3`. Fractional segment durations may require a larger window to maintain three target durations of playable media.
+
+Live capture writes to a private `live/` spool; the public publisher owns `/hls/stream.m3u8` and `published_*.ts`. Source changes and loading-loop boundaries carry HLS discontinuities, with stable segment identities and increasing sequence numbers. Health checks inspect the public publisher and live capture separately so playable fallback does not hide a failed browser or encoder.
+
+### Loading-stream verification
+
+```bash
+node --test tests/hls-publisher.test.js tests/retro-loading.test.js
+docker build -t weathervane-loading:test .
+node --test tests/loading-docker.test.js
+node --test tests/loading-browser.test.js
+WEATHERVANE_TEST_IMAGE=weathervane-loading:test node --test tests/on-demand.test.js
+```
+
+The deterministic Docker suite uses fixture browser setup with real X11/audio capture and FFmpeg. The browser suite uses the adjacent `iptv-web` checkout's actual player and HLS library through a local proxy with the gateway's URL structure; set `IPTV_WEB_ROOT` to override that checkout. It checks continuous playback through loading, browser recovery and frozen capture without deploying or using a production session. The on-demand suite uses real Chromium and the upstream RetroCast page. To preview locally with Node and FFmpeg installed, run `node scripts/retro-loading.js ./preview-media`; open `preview-media/loading/stream.m3u8`. `FFMPEG_BIN` can select the FFmpeg executable. Artwork is drawn locally by `scripts/retro-loading.js` using an embedded bitmap font.
 
 ## In-memory HLS storage
 

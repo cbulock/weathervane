@@ -5,3 +5,5 @@ current-stream.png
 full-x*.png
 post-fix-frame.png
 stream-*.png
+tests/.tmp/
+.preview/
